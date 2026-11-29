@@ -34,6 +34,7 @@ gcc $CFLAGS -c libs/util/utils.c -o build/utils.o
 gcc $CFLAGS -c libs/util/stdtypes.c -o build/stdtypes.o
 gcc $CFLAGS -c libs/util/log.c -o build/log.o
 gcc $CFLAGS -c libs/util/info.c -o build/info.o
+
 echo "[BUILD] compiling kernel subsystems..."
 gcc $CFLAGS -c kernel/idt.c -o build/idt.o
 gcc $CFLAGS -c kernel/pic.c -o build/pic.o
@@ -67,7 +68,7 @@ done < <(find "$PROGRAMS_DIR" -type f -name "*.c" -print0)
 echo "[BUILD] compiled ${#PROGRAM_OBJECTS[@]} program files"
 echo "[BUILD] compiling kernel..."
 gcc $CFLAGS -c kernel/kernel.c -o build/kernel.o
-
+echo "[BUILD] compiling hate..."
 echo "[BUILD] linking kernel..."
 ld -m elf_i386 -z max-page-size=0x1000 \
     -T kernel/linker.ld \

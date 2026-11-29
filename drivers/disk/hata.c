@@ -1,12 +1,11 @@
 #include "ata.h"
 #include "../../libs/util/log.h"
-// io
+
 static inline uint8_t  inb (uint16_t p){uint8_t v;__asm__ volatile("inb %1,%0":"=a"(v):"Nd"(p));return v;}
 static inline void     outb(uint16_t p,uint8_t v){__asm__ volatile("outb %0,%1"::"a"(v),"Nd"(p));}
 static inline void     insw(uint16_t p,void*a,uint32_t n){__asm__ volatile("rep insw":"+D"(a),"+c"(n):"d"(p):"memory");}
 static inline void     outsw(uint16_t p,const void*a,uint32_t n){__asm__ volatile("rep outsw":"+S"(a),"+c"(n):"d"(p):"memory");}
 
-// serial debugggggg
 #define COM1 0x3F8
 static void ser_init(void){
     outb(COM1+1,0x00); outb(COM1+3,0x80);
@@ -28,7 +27,6 @@ static void ser_hex(const char*label,uint32_t v){
 #define T(m)        ser_str("[ata] " m "\n")
 #define TV(m,v)     ser_hex("[ata] " m, (uint32_t)(v))
 
-// ata ports for prim bus
 #define P_DATA      0x1F0
 #define P_SECCOUNT  0x1F2
 #define P_LBA0      0x1F3
@@ -57,27 +55,25 @@ static bool     g_ready   = false;
 
 static void delay_400(void){ for(int i=0;i<4;i++)(void)inb(P_CTRL); }
 
-// returns current status until bsy is clear
-static uint8_t wait_not_bsy(void){
+static bool wait_not_bsy_ok(void){
     for(uint32_t i=0;i<TIMEOUT;i++){
         uint8_t st = inb(P_STATUS);
-        if(st == 0xFF) return 0xFF;
-        if(!(st & S_BSY)) return st;
+        if(st == 0xFF) return false;
+        if(st & (S_ERR | S_DF)) return false;
+        if(!(st & S_BSY)) return true;
     }
-    return 0xFF;
+    return false;
 }
 
-//returns status once with drq=1 or bsy=0
-static uint8_t wait_drq(void){
+static bool wait_drq_ok(void){
     for(uint32_t i=0;i<TIMEOUT;i++){
         uint8_t st = inb(P_STATUS);
-        if(st & (S_ERR|S_DF)) return st;
-        if(!(st & S_BSY) && (st & S_DRQ)) return st;
+        if(st == 0xFF) return false;
+        if(st & (S_ERR | S_DF)) return false;
+        if(!(st & S_BSY) && (st & S_DRQ)) return true;
     }
-    return 0xFF;
+    return false;
 }
-
-// publis methods
 
 bool ata_init(void){
     g_ready   = false;
@@ -94,9 +90,11 @@ bool ata_init(void){
     delay_400();
     TV("init: post-select status", inb(P_STATUS));
 
-    uint8_t st = wait_not_bsy();
-    TV("init: wait_not_bsy -> st", st);
-    if(st == 0xFF){ T("init: FAIL: drive stuck BSY or floating bus"); return false; }
+    if(!wait_not_bsy_ok()){
+        TV("init: wait_not_bsy fail status", inb(P_STATUS));
+        T("init: FAIL: drive stuck BSY or floating bus");
+        return false;
+    }
 
     outb(P_SECCOUNT, 0);
     outb(P_LBA0,     0);
@@ -106,9 +104,11 @@ bool ata_init(void){
     T("init: IDENTIFY issued");
     delay_400();
 
-    st = wait_not_bsy();
-    TV("init: post-IDENTIFY wait_not_bsy -> st", st);
-    if(st == 0xFF){ T("init: fail: IDENTIFY stuck BSY"); return false; }
+    if(!wait_not_bsy_ok()){
+        TV("init: post-IDENTIFY wait_not_bsy fail status", inb(P_STATUS));
+        T("init: fail: IDENTIFY stuck BSY");
+        return false;
+    }
 
     uint8_t sig1 = inb(P_LBA1);
     uint8_t sig2 = inb(P_LBA2);
@@ -116,9 +116,11 @@ bool ata_init(void){
     TV("init: sig LBA2", sig2);
     if(sig1 || sig2){ T("init: FAIL: not ATA (ATAPI/SATA signature)"); return false; }
 
-    st = wait_drq();
-    TV("init: post-IDENIFY wait_drq -> st", st);
-    if(st == 0xFF){ T("init: FAIL: no DRQ after IDENTIFY"); return false; }
+    if(!wait_drq_ok()){
+        TV("init: wait_drq fail status", inb(P_STATUS));
+        T("init: FAIL: no DRQ after IDENTIFY");
+        return false;
+    }
 
     T("init: about to read 256 IDENTIFY words");
     uint16_t id[256];
@@ -139,7 +141,7 @@ uint32_t ata_sector_count(void){ return g_sectors; }
 
 bool ata_read_sector(uint32_t lba, uint8_t *buf){
     if(!g_ready || lba >= g_sectors) return false;
-    if(wait_not_bsy() == 0xFF) return false;
+    if(!wait_not_bsy_ok()) return false;
 
     outb(P_DRIVE, (uint8_t)(0xE0 | ((lba >> 24) & 0x0F)));
     delay_400();
@@ -150,14 +152,15 @@ bool ata_read_sector(uint32_t lba, uint8_t *buf){
     outb(P_CMD,   CMD_READ28);
     delay_400();
 
-    if(wait_drq() == 0xFF) return false;
+    if(!wait_drq_ok()) return false;
     insw(P_DATA, buf, 256);
+    if(!wait_not_bsy_ok()) return false;
     return true;
 }
 
 bool ata_write_sector(uint32_t lba, const uint8_t *buf){
     if(!g_ready || lba >= g_sectors) return false;
-    if(wait_not_bsy() == 0xFF) return false;
+    if(!wait_not_bsy_ok()) return false;
     log_str("[ata] write begun");
     outb(P_DRIVE, (uint8_t)(0xE0 | ((lba >> 24) & 0x0F)));
     log_str("[ata] delay");
@@ -171,20 +174,20 @@ bool ata_write_sector(uint32_t lba, const uint8_t *buf){
     log_str("[ata] delay");
     delay_400();
     log_str("[ata] wait drq");
-    if(wait_drq() == 0xFF) return false;
+    if(!wait_drq_ok()) return false;
     log_str("[ata] out");
     outsw(P_DATA, buf, 256);
     log_str("[ata] wait not busy");
-    if(wait_not_bsy() == 0xFF) return false;
+    if(!wait_not_bsy_ok()) return false;
     return true;
 }
 
 bool ata_flush(void){
     if(!g_ready) return false;
-    if(wait_not_bsy() == 0xFF) return false;
+    if(!wait_not_bsy_ok()) return false;
     outb(P_DRIVE, 0xE0);
     delay_400();
     outb(P_CMD, CMD_FLUSH);
-    if(wait_not_bsy() == 0xFF) return false;
+    if(!wait_not_bsy_ok()) return false;
     return true;
 }
