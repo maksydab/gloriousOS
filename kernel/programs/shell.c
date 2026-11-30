@@ -10,6 +10,7 @@
 #include "../programs.h"
 
 // programs
+#include "misc/reactor.h"
 #include "util/fetch.h"
 #include "util/director.h"
 #include "util/file/editor.h"
@@ -27,6 +28,11 @@ static Program editor = {
     .init = editor_init,
     .input = editor_input,
     .update = editor_update,
+};
+static Program reactor = {
+    .init = reactor_init,
+    .input = reactor_input,
+    .update = reactor_update,
 };
 bool vis = true;
 String buf;
@@ -308,7 +314,10 @@ void shell_execute() {
         print("\n", "direct - launches a direct drawing demo, you cannot quit out of it", 0x0F, 0x0F);
         print("\n", "edit - edits the supplied file eg: 'edit bob.txt'", 0x0F, 0x0F);
         print("\n", "exit - turns off the os", 0x0F, 0x0F);
-    } else {
+    } else if (string_compare_cstr(&STRING("reactor"), argv[0]) == 0){
+        program_start(reactor, args);
+    }
+    else {
         print("\n", "error: command not found", 0x0F, 0x04);
     }
 
